@@ -1,0 +1,4 @@
+-r requirements.txt
+# Training and measurement only.
+torch>=2.2
+pystoi>=0.4

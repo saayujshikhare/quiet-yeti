@@ -1,0 +1,5 @@
+# Runtime only. No deep learning framework needed: the GRU runs in NumPy.
+numpy>=1.26
+scipy>=1.11
+soundfile>=0.12
+sounddevice>=0.4.6

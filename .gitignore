@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+profiles/
+reports/*.wav
+.pytest_cache/
+.DS_Store

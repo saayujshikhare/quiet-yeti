@@ -1,0 +1,27 @@
+{
+  "clips": 24,
+  "si_sdr_in_db": -11.77,
+  "si_sdr_out_db": 12.87,
+  "si_sdr_gain_db": 24.64,
+  "stoi_in": 0.9361,
+  "stoi_out": 0.9146,
+  "noise_only_attenuation_db": -26.7,
+  "speech_level_change_db": -3.7,
+  "level_change_db": -2.91,
+  "offline_rtf": 0.243,
+  "note": "SI-SDR is measured against the tone-shaped clean reference; STOI and noise attenuation are against the dry signals.",
+  "model": "/workspace/chats/0343c5526a8f5d4b69f6bfc5/models/quiet_yeti.npz",
+  "bench": {
+    "audio_seconds": 15.0,
+    "process_seconds": 1.981,
+    "rtf_mean": 0.1321,
+    "rtf_p95": 0.3694,
+    "cpu_percent_one_core": 13.2,
+    "latency_ms": 16.0,
+    "noise_change_db": -15.3,
+    "voice_change_db": -2.2,
+    "model": true,
+    "frames": 2812,
+    "sample_rate": 48000
+  }
+}

@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Quiet Yeti — live monitor</title>
+<style>
+  :root {
+    --bg: #0c0f13; --panel: #141a21; --line: #232c36; --text: #e7eef5;
+    --dim: #7f8f9f; --accent: #59d3a4; --warm: #f0b35e; --hot: #ef6f5e; --blue: #6aa7ef;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: radial-gradient(1200px 600px at 20% -10%, #16222c, #0c0f13 60%);
+    color: var(--text); font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    min-height: 100vh; padding: 28px 24px 40px;
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }
+  h1 { margin: 0; font-size: 25px; letter-spacing: -0.02em; font-weight: 650; }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--dim); font-size: 13px; }
+  .pill { border: 1px solid var(--line); background: var(--panel); padding: 4px 10px; border-radius: 999px; font-size: 12px; color: var(--dim); }
+  .pill b { color: var(--text); font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: linear-gradient(180deg, #151c24, #111720); border: 1px solid var(--line); border-radius: 14px; padding: 16px 16px 14px; }
+  .card h2 { margin: 0 0 12px; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+  .meters { display: grid; gap: 12px; }
+  .meter { display: grid; grid-template-columns: 74px 1fr 62px; align-items: center; gap: 10px; }
+  .meter .label { color: var(--dim); font-size: 12px; }
+  .bar { height: 12px; border-radius: 7px; background: #0a0e13; border: 1px solid #1d252e; overflow: hidden; position: relative; }
+  .fill { height: 100%; width: 0%; border-radius: 6px; transition: width 70ms linear; background: linear-gradient(90deg, #2f7f63, var(--accent)); }
+  .fill.warm { background: linear-gradient(90deg, #8a5a24, var(--warm)); }
+  .fill.blue { background: linear-gradient(90deg, #2b4f7a, var(--blue)); }
+  .meter .value { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text); text-align: right; }
+  canvas { width: 100%; display: block; }
+  .lavels { display: flex; justify-content: space-between; color: var(--dim); font-size: 11px; margin-top: 6px; }
+  .gate { display: flex; align-items: center; gap: 14px; margin: 4px 0 6px; }
+  .lamp { width: 44px; height: 44px; border-radius: 50%; background: #10211b; border: 1px solid #24483b; box-shadow: inset 0 0 18px #0a1512; display: grid; place-items: center; font-size: 11px; color: #4b6b60; letter-spacing: .06em; transition: all 120ms ease; }
+  .lamp.on { background: radial-gradient(circle at 35% 30%, #8affcf, #2f9c76); border-color: #7ef0c0; color: #04140f; box-shadow: 0 0 26px #2f9c7699; }
+  .lamp.warn { background: radial-gradient(circle at 35% 30%, #ffd08a, #b8781f); border-color: #ffc980; color: #1b1104; box-shadow: 0 0 22px #b8781f88; }
+  .lamps { display: flex; gap: 10px; }
+  .lamp.small { width: 34px; height: 34px; font-size: 9px; }
+  .statline { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; color: var(--dim); font-size: 12px; }
+  .statline b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .controls { display: grid; gap: 14px; margin-top: 4px; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; }
+  button.preset {
+    background: #121922; color: var(--text); border: 1px solid var(--line); border-radius: 9px;
+    padding: 7px 12px; font-size: 12.5px; cursor: pointer; transition: all 120ms ease;
+  }
+  button.preset:hover { border-color: #3c4a59; }
+  button.preset.active { background: #1b3a30; border-color: #2e7a62; color: #a9f2d5; }
+  .slider { display: grid; grid-template-columns: 128px 1fr 54px; gap: 10px; align-items: center; }
+  .slider label { font-size: 12.5px; color: var(--dim); }
+  .slider output { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 3px; border-radius: 3px; background: #273240; outline: none; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 15px; height: 15px; border-radius: 50%; background: var(--accent); border: 2px solid #0d1512; cursor: pointer; }
+  input[type=range]::-moz-range-thumb { width: 13px; height: 13px; border-radius: 50%; background: var(--accent); border: 2px solid #0d1512; cursor: pointer; }
+  .toggle { display: flex; align-items: center; gap: 10px; color: var(--dim); font-size: 12.5px; }
+  .toggle input { accent-color: var(--accent); width: 15px; height: 15px; }
+  footer { margin-top: 18px; color: #5d6d7c; font-size: 12px; display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  .hint { color: #5d6d7c; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Quiet <span>Yeti</span></h1>
+      <div class="sub">Live cleanup monitor — denoise → same-voice gate → warmth</div>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap">
+      <div class="pill">state <b id="state">connecting</b></div>
+      <div class="pill">preset <b id="preset">podcast</b></div>
+      <div class="pill">model <b id="model">—</b></div>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Levels</h2>
+      <div class="meters">
+        <div class="meter"><div class="label">Mic in</div><div class="bar"><div class="fill blue" id="m-in"></div></div><div class="value" id="v-in">—</div></div>
+        <div class="meter"><div class="label">Clean out</div><div class="bar"><div class="fill" id="m-out"></div></div><div class="value" id="v-out">—</div></div>
+        <div class="meter"><div class="label">Noise floor</div><div class="bar"><div class="fill warm" id="m-noise"></div></div><div class="value" id="v-noise">—</div></div>
+        <div class="meter"><div class="label">Removed</div><div class="bar"><div class="fill warm" id="m-cut"></div></div><div class="value" id="v-cut">—</div></div>
+      </div>
+
+      <h2 style="margin-top:20px">Band gains (32 ERB bands)</h2>
+      <canvas id="spec" height="150"></canvas>
+      <div class="lavels"><span>60 Hz</span><span>500 Hz</span><span>2 kHz</span><span>8 kHz</span></div>
+
+      <div class="statline">
+        <span>latency <b id="s-lat">—</b></span>
+        <span>RTF <b id="s-rtf">—</b></span>
+        <span>f0 <b id="s-f0">—</b></span>
+        <span>segment <b id="s-seg">—</b></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Voice gate</h2>
+      <div class="gate">
+        <div class="lamp" id="lamp-voice">VOICE</div>
+        <div style="flex:1">
+          <div class="bar" style="height:10px"><div class="fill" id="m-voice" style="background:linear-gradient(90deg,#2f7f63,#59d3a4)"></div></div>
+          <div class="sub" id="voice-text" style="margin-top:7px">waiting for audio</div>
+        </div>
+      </div>
+      <div class="lamps" style="margin:14px 0 4px">
+        <div class="lamp small" id="lamp-click">CLICK</div>
+        <div class="sub" style="align-self:center">sharp noise gate fires on keys, knocks and taps</div>
+      </div>
+
+      <h2 style="margin-top:20px">Controls</h2>
+      <div class="controls">
+        <div class="presets" id="presets"></div>
+        <div class="slider"><label>Warmth</label><input id="k-warmth" type="range" min="0" max="100" value="35"><output id="o-warmth">0.35</output></div>
+        <div class="slider"><label>Denoise depth</label><input id="k-denoise" type="range" min="6" max="40" value="26"><output id="o-denoise">-26 dB</output></div>
+        <div class="slider"><label>Voice isolation</label><input id="k-voice" type="range" min="0" max="40" value="28"><output id="o-voice">-28 dB</output></div>
+        <label class="toggle"><input id="k-gate" type="checkbox" checked> keep only the enrolled voice</label>
+      </div>
+
+      <h2 style="margin-top:22px">Signal path</h2>
+      <div class="sub" style="font-size:12.5px; line-height:1.7">
+        rumble · hum → click guard → neural mask → voice gate → warmth · limiter
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    <span class="hint">Headphones recommended: the cleaned signal is played back, not captured by the mic.</span>
+    <span class="hint" id="fps">—</span>
+  </footer>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let last = null, frames = 0, fpsT = performance.now();
+const canvas = $('spec'), ctx = canvas.getContext('2d');
+function fitCanvas() {
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(1, Math.round(rect.width * dpr));
+  const h = Math.max(1, Math.round(150 * dpr));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return rect.width;
+}
+function drawBands(bands, gains) {
+  const W = fitCanvas(), H = 150;
+  ctx.clearRect(0, 0, W, H);
+  if (!bands || !bands.length) return;
+  // frequency axis is logarithmic over 60..8000 Hz
+  const f0 = Math.log(60), f1 = Math.log(8000);
+  const n = bands.length;
+  const px = (i) => W * (i + 0.5) / n;
+  // spectrum bars
+  const maxDb = Math.max(...bands, -20), minDb = maxDb - 55;
+  for (let i = 0; i < n; i++) {
+    const norm = Math.min(1, Math.max(0, (bands[i] - minDb) / (maxDb - minDb)));
+    const h = 8 + norm * (H - 20);
+    ctx.fillStyle = 'rgba(106,167,239,0.28)';
+    const w = Math.max(3, W / n - 3);
+    ctx.fillRect(px(i) - w / 2, H - 14 - h, w, h);
+  }
+  // gain line
+  ctx.beginPath();
+  const gdb = (i) => Math.max(-40, Math.min(0, gains[i]));
+  for (let i = 0; i < n; i++) {
+    const y = (H - 14) - ((gdb(i) + 40) / 40) * (H - 26);
+    if (i === 0) ctx.moveTo(px(0), y); else ctx.lineTo(px(i), y);
+  }
+  ctx.strokeStyle = 'rgba(89,211,164,0.95)';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.lineTo(px(n - 1), H - 14); ctx.lineTo(px(0), H - 14); ctx.closePath();
+  ctx.fillStyle = 'rgba(89,211,164,0.10)'; ctx.fill();
+  ctx.setLineDash([3, 4]);
+  ctx.beginPath(); ctx.moveTo(0, H - 14); ctx.lineTo(W, H - 14);
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1; ctx.stroke();
+  ctx.setLineDash([]);
+}
+function meter(id, db, min = -72, max = 0) {
+  const pct = Math.max(0, Math.min(100, ((db - min) / (max - min)) * 100));
+  $('m-' + id).style.width = pct + '%';
+}
+function fmt(d) { return (d <= -99 ? '-∞' : d.toFixed(1)) + ' dB'; }
+
+function apply(s) {
+  last = s;
+  $('state').textContent = s.demo ? ('demo · ' + (s.segment || '—')) : 'live';
+  $('preset').textContent = s.preset;
+  $('model').textContent = s.model;
+  $('s-lat').textContent = (s.latency_ms || 0).toFixed(1) + ' ms';
+  $('s-rtf').textContent = (s.rtf || 0).toFixed(3);
+  $('s-f0').textContent = (s.f0 && s.f0 > 0) ? s.f0.toFixed(0) + ' Hz' : '—';
+  $('s-seg').textContent = s.segment || '—';
+
+  meter('in', s.in_db);
+  meter('out', s.out_db);
+  meter('noise', s.noise_db, -110, -20);
+  meter('cut', s.gain_db, -40, 0);
+  $('v-in').textContent = fmt(s.in_db);
+  $('v-out').textContent = fmt(s.out_db);
+  $('v-noise').textContent = fmt(s.noise_db);
+  $('v-cut').textContent = fmt(s.gain_db);
+
+  const voice = Math.max(0, Math.min(1, s.voice ?? 0));
+  $('m-voice').style.width = (voice * 100).toFixed(1) + '%';
+  const lamp = $('lamp-voice');
+  lamp.className = 'lamp' + (s.gate_on ? (voice > 0.5 ? ' on' : ' warn') : '');
+  $('voice-text').textContent = !s.gate_on
+    ? 'gate off: every voice passes'
+    : (voice > 0.5 ? 'same voice — passing' : 'different voice or noise — ducked');
+  $('lamp-click').className = 'lamp small' + (s.click ? ' warn' : '');
+
+  drawBands(s.bands_db, s.gains_db);
+  frames++;
+  const now = performance.now();
+  if (now - fpsT > 1000) {
+    $('fps').textContent = (frames * 1000 / (now - fpsT)).toFixed(0) + ' fps telemetry';
+    frames = 0; fpsT = now;
+  }
+}
+
+// Poll instead of SSE: plain GETs survive preview proxies and sleep/wake.
+async function poll() {
+  try {
+    const r = await fetch('/api/stats', { cache: 'no-store' });
+    if (r.ok) apply(await r.json());
+    else $('state').textContent = 'offline';
+  } catch (err) {
+    $('state').textContent = 'offline';
+  }
+  setTimeout(poll, 150);
+}
+poll();
+
+fetch('/api/presets').then(r => r.json()).then(d => {
+  const box = $('presets');
+  (d.presets || []).forEach(name => {
+    const b = document.createElement('button');
+    b.className = 'preset' + (name === 'podcast' ? ' active' : '');
+    b.textContent = name;
+    b.onclick = () => {
+      fetch('/api/preset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+      document.querySelectorAll('button.preset').forEach(x => x.classList.toggle('active', x === b));
+    };
+    box.appendChild(b);
+  });
+});
+
+function post(obj) {
+  fetch('/api/params', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) });
+}
+const warmth = $('k-warmth'), denoise = $('k-denoise'), voice = $('k-voice'), gate = $('k-gate');
+warmth.oninput = () => { $('o-warmth').textContent = (warmth.value / 100).toFixed(2); };
+warmth.onchange = () => post({ warmth: warmth.value / 100 });
+denoise.oninput = () => { $('o-denoise').textContent = '-' + denoise.value + ' dB'; };
+denoise.onchange = () => post({ denoise_db: -Number(denoise.value) });
+voice.oninput = () => { $('o-voice').textContent = '-' + voice.value + ' dB'; };
+voice.onchange = () => post({ voice_db: -Number(voice.value) });
+gate.onchange = () => post({ voice_enabled: gate.checked });
+window.addEventListener('resize', () => drawBands(last?.bands_db, last?.gains_db));
+if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { document.body.style.transition = 'none'; }
+</script>
+</body>
+</html>

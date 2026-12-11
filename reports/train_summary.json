@@ -1,0 +1,7 @@
+{
+  "best_val": 0.07713019878913958,
+  "steps": 3000,
+  "params": 58913,
+  "minutes": 14.0,
+  "model": "models/quiet_yeti.npz"
+}
