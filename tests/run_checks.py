@@ -222,6 +222,180 @@ def main():
         ratio = (np.sqrt(np.mean(other_out ** 2)) + 1e-9) / (np.sqrt(np.mean(target_out ** 2)) + 1e-9)
         check("engine ducks another speaker", ratio < 0.6, f"level ratio {ratio:.2f}")
 
+    # 10. The tray stays small: importing it must not load NumPy or the engine.
+    import json
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+    import urllib.error
+    import urllib.request
+    import wave
+    import io
+
+    probe = subprocess.run(
+        [sys.executable, "-c",
+         "import sys, quiet_yeti.tray, quiet_yeti.tap; "
+         "print('numpy' if 'numpy' in sys.modules else 'clean')"],
+        cwd=str(ROOT), capture_output=True, text=True, timeout=120)
+    check("tray imports without numpy", probe.stdout.strip() == "clean",
+          probe.stdout.strip() or probe.stderr.strip()[-160:])
+
+    # 11. The access gate starts on request and stops when the listener leaves.
+    from quiet_yeti.tap import AccessGate, TapServer, make_session
+    from quiet_yeti.settings import Settings as QySettings
+
+    class FakeSession:
+        fs = SAMPLE_RATE
+
+        def __init__(self):
+            self.running = False
+            self.stopped = False
+
+        def start(self):
+            self.running = True
+            return self
+
+        def stop(self):
+            self.running = False
+            self.stopped = True
+
+        def health(self):
+            return {"source": "fake"}
+
+        def alive(self):
+            return self.running
+
+    made = []
+
+    def fake_factory():
+        made.append(FakeSession())
+        return made[-1]
+
+    gate = AccessGate(fake_factory, idle_timeout=0.4)
+    check("gate is idle before a request", gate.state == "idle" and not made)
+    session = gate.acquire()
+    check("gate starts on request", gate.state == "active" and session.running)
+    gate.release()
+    time.sleep(1.2)
+    check("gate stops when idle", gate.state == "idle" and made[0].stopped)
+    gate.hold(30)
+    gate.acquire()
+    gate.release()
+    time.sleep(0.8)
+    check("hold keeps the chain on", gate.state == "active")
+    gate.stop_now()
+    time.sleep(0.6)
+    check("stop now releases it", gate.state == "idle")
+    gate.shutdown()
+
+    # 12. The local endpoint: key, WAV output, real chain, unload again.
+    tmp_home = Path(tempfile.mkdtemp(prefix="qy_tap_"))
+    settings = QySettings(preset="podcast", device="", token="test-key",
+                          path=tmp_home / "config.json")
+    gate2 = AccessGate(lambda: make_session(settings, demo=True, enroll=False),
+                       idle_timeout=0.6)
+    tap = TapServer(gate2, settings, port=0, demo=True).start()
+    base = f"http://127.0.0.1:{tap.port}"
+    try:
+        health = json.loads(urllib.request.urlopen(base + "/health", timeout=5).read())
+        check("tap reports idle without starting",
+              health["state"] == "idle" and health["key_required"],
+              f"state {health['state']}")
+        code = 0
+        try:
+            urllib.request.urlopen(base + "/wav?seconds=0.2", timeout=5)
+        except urllib.error.HTTPError as exc:
+            code = exc.code
+        check("tap refuses a missing key", code == 401, f"HTTP {code}")
+        request = urllib.request.Request(base + "/wav?seconds=0.4")
+        request.add_header("X-Quiet-Yeti-Key", "test-key")
+        data = urllib.request.urlopen(request, timeout=30).read()
+        with wave.open(io.BytesIO(data), "rb") as fh:
+            frames = fh.getnframes()
+            rate = fh.getframerate()
+        check("tap returns cleaned audio", data[:4] == b"RIFF" and rate == SAMPLE_RATE
+              and frames >= int(0.3 * SAMPLE_RATE), f"{frames / rate:.2f} s")
+        check("tap started the chain", gate2.state == "active", gate2.state)
+        bad = 0
+        try:
+            urllib.request.urlopen(base + "/wav?seconds=abc&token=test-key", timeout=5)
+        except urllib.error.HTTPError as exc:
+            bad = exc.code
+        check("tap rejects bad seconds", bad == 400, f"HTTP {bad}")
+        from quiet_yeti.sink import iter_blocks
+        blocks = list(iter_blocks(base, "test-key", 0.3))
+        total = sum(b.size for b in blocks)
+        check("pcm stream arrives in 20 ms blocks",
+              blocks and blocks[0].size == 960
+              and 0.25 * SAMPLE_RATE <= total <= 0.5 * SAMPLE_RATE,
+              f"{total} samples")
+        from quiet_yeti.audio_io import find_output
+        check("output lookup misses safely", find_output("no such speaker 9x") is None)
+        asked = []
+        tap.on_shutdown = lambda: asked.append(True)
+        shut = urllib.request.Request(base + "/shutdown")
+        shut.add_header("X-Quiet-Yeti-Key", "test-key")
+        urllib.request.urlopen(shut, timeout=5).read()
+        time.sleep(0.2)
+        check("tap can ask the tray to stop", bool(asked), f"{asked}")
+        time.sleep(1.6)
+        check("tap unloads the model when idle",
+              gate2.state == "idle" and gate2.engine() is None, gate2.state)
+        gate2.shutdown()
+        refused = False
+        try:
+            gate2.acquire()
+        except RuntimeError as exc:
+            refused = "shutting down" in str(exc)
+        check("gate refuses work after shutdown", refused)
+    finally:
+        tap.stop()
+        gate2.shutdown()
+        shutil.rmtree(tmp_home, ignore_errors=True)
+
+    # 13. Installer: files, login item and Apps & features entry, then removal.
+    from quiet_yeti.cli import build_parser
+    sub = build_parser()._subparsers._group_actions[0].choices
+    check("cli has tray, install and tap",
+          {"tray", "install", "uninstall", "autostart", "tap"} <= set(sub))
+
+    if os.name == "nt":
+        from quiet_yeti import install as installer
+        from quiet_yeti.settings import Settings as InstSettings
+        home = Path(tempfile.mkdtemp(prefix="qy_install_")) / "QuietYeti"
+        os.environ["QUIET_YETI_ID"] = "QuietYetiCheck"
+        try:
+            installer.install(home, autostart=True, shortcut=False, start=False)
+            check("install copies the program",
+                  (home / "quiet_yeti" / "engine.py").exists()
+                  and (home / "models" / "quiet_yeti.npz").exists())
+            check("install adds a login item", installer.autostart_enabled(),
+                  installer.autostart_value()[-60:])
+            check("login item points into the folder",
+                  str(home).lower() in installer.autostart_value().lower())
+            check("install writes a key and a config",
+                  bool(InstSettings.load(home / "config.json").token))
+            check("install shows up in apps and features",
+                  str(installer.uninstall_entry().get("DisplayName", ""))
+                  .startswith("Quiet Yeti"))
+            check("install records its folder",
+                  installer.read_install_home() == home)
+            link = installer.create_shortcut(home, name="Quiet Yeti Check")
+            check("install makes a Start menu shortcut",
+                  link is not None and link.exists())
+            check("shortcut can be removed", installer.remove_shortcut("Quiet Yeti Check")
+                  and not link.exists())
+            installer.uninstall(home, shortcut=False)
+            check("uninstall removes the login item", not installer.autostart_enabled())
+            check("uninstall removes the apps entry", not installer.uninstall_entry())
+            check("uninstall deletes the folder", not home.exists())
+        finally:
+            os.environ.pop("QUIET_YETI_ID", None)
+            shutil.rmtree(home.parent, ignore_errors=True)
+    else:
+        print("SKIP  installer (Windows only)")
+
     print()
     if FAILS:
         print(f"{len(FAILS)} FAILED: {', '.join(FAILS)}")

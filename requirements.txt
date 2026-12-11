@@ -3,3 +3,6 @@ numpy>=1.26
 scipy>=1.11
 soundfile>=0.12
 sounddevice>=0.4.6
+# Tray app (quiet_yeti tray) and its icon.
+pystray>=0.19
+pillow>=10

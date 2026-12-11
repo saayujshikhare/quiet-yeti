@@ -48,8 +48,9 @@ If `python` is not found, install Python 3.12 or newer from python.org, tick
 The code needs Python 3.10 or newer. Tested with 3.15 on Windows 11 (Ryzen
 5 7600: RTF 0.039–0.043 with the voice gate on) and 3.12 on Linux.
 
-Runtime needs only numpy, scipy, soundfile and sounddevice. PyTorch is used
-**only for training**; inference is a hand-written GRU in NumPy.
+Runtime needs numpy, scipy, soundfile, sounddevice, and pystray with pillow for
+the tray icon. PyTorch is used **only for training**; inference is a hand-written
+GRU in NumPy.
 
 Linux needs PortAudio: `sudo apt install libportaudio2`.
 
@@ -84,6 +85,118 @@ your speakers. It enrolls the target voice, so you can watch the gate open and
 close on the dashboard.
 
 `bench` prints throughput and level numbers; `info` prints the model metadata.
+
+## Run it in the tray
+
+The app can sit in the notification area all day and do nothing until a program
+asks for audio.  Then it loads the model, opens the Yeti and serves the cleaned
+signal on the loopback interface.  When the last listener leaves it stops after
+8 s and releases the model.
+
+Build the installer once (Windows; adds PyInstaller):
+
+```powershell
+.venv\Scripts\python -m pip install -r requirements-build.txt
+.venv\Scripts\python tools\build_exe.py        # dist\QuietYeti.exe, 65 MB
+dist\QuietYeti.exe --install                   # no admin rights
+```
+
+`--install` copies `QuietYeti.exe` to `%LOCALAPPDATA%\QuietYeti`, writes a key
+and the settings to `config.json`, adds a login item under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, adds a Start menu link,
+lists the app in **Apps & features**, and starts the tray.  Options:
+`--no-start`, `--no-autostart`, `--no-shortcut`, `--home <folder>`.
+
+Remove it with `QuietYeti.exe --uninstall` or from **Apps & features**.
+`--keep-files` removes only the startup entry and the registry keys.
+
+The same commands work from the source folder:
+
+```bash
+.venv/Scripts/python -m quiet_yeti install --no-start
+.venv/Scripts/python -m quiet_yeti autostart status
+.venv/Scripts/python -m quiet_yeti uninstall --keep-files
+```
+
+A source install starts the app with your current Python, so keep the `.venv`
+folder.  The exe has no such dependency.
+
+### It sleeps until a program asks
+
+The tray holds only a listener and an icon while it waits.  It does not import
+NumPy, does not load the model and does not open the microphone (one of the
+checks reads the import table to prove it).
+
+| state | what runs | CPU | memory |
+|---|---|---|---|
+| idle | tray icon and a loopback listener | about 0% | about 75 MB |
+| in use | model, microphone, chain | 3.9–4.1% of one core | about 125 MB |
+
+A request starts the chain in about a second.  The one-file exe needs up to
+fifteen seconds on its very first start, because Windows unpacks and scans it
+once; after that the tray is already running and the delay does not come back.
+
+Settings live in `config.json`:
+
+```json
+{
+  "preset": "podcast",
+  "device": "yeti",
+  "profile": "C:/Users/you/profiles/me.json",
+  "port": 8766,
+  "idle_timeout_s": 8.0
+}
+```
+
+`device` takes a name or an index.  `profile` is the voiceprint from
+`enroll`; with no profile the chain still cleans and warms, but it cannot duck
+other voices.
+
+### How a program asks
+
+The tray serves `http://127.0.0.1:8766/`.  The port and the idle timeout are in
+`config.json`.
+
+| request | answer |
+|---|---|
+| `GET /health` | state, listeners, last error; never starts audio |
+| `GET /access` | start the chain and hold it for the idle timeout |
+| `GET /pcm?seconds=30` | mono 48 kHz 16-bit PCM stream |
+| `GET /wav?seconds=5` | the same audio in a WAV file |
+
+`/access`, `/pcm` and `/wav` need the key from `config.json`, as `?token=` or in
+the `X-Quiet-Yeti-Key` header.  `/health` needs no key.  The server binds to
+127.0.0.1 only, so nothing outside this computer can reach it.
+
+`tap` is a ready client: it reads the key, asks for access, saves a WAV and
+exits.
+
+```bash
+.venv/Scripts/python -m quiet_yeti tap --seconds 5 --out take.wav
+.venv/Scripts/python -m quiet_yeti tap --seconds 5 --out take.wav --port 8766
+```
+
+```bash
+curl -H "X-Quiet-Yeti-Key: <key>" -o take.wav "http://127.0.0.1:8766/wav?seconds=5"
+```
+
+The tray menu has the same state: **Start now (10 min)** holds the chain open,
+**Stop now** releases it, **Open dashboard** shows the meters, **Copy access
+key** puts the key on the clipboard, and **Start at login** turns the login item
+on or off.
+
+A program that only opens a microphone device cannot read HTTP.  For Zoom,
+Discord or a browser, install VB-Audio Cable and run the bridge:
+
+```bash
+.venv/Scripts/python -m quiet_yeti tap --device "CABLE Input" --minutes 120
+```
+
+Then pick **CABLE Output** as the microphone in the app.  The bridge asks the
+tray for access when it starts and keeps reading, so the chain runs while the
+bridge runs.  Stop the bridge (Ctrl+C) when you are done, and the tray unloads
+the model again.  A virtual cable is still a separate download: the tray cannot
+appear as a microphone without a driver, and this project has no driver.
 
 ## Dashboard
 
@@ -211,14 +324,18 @@ background speaker model.
 Covers: STFT perfect reconstruction and the 768-sample delay, filter responses,
 limiter ceiling, feature sanity, NumPy/Torch GRU parity (1.8e-7), click gate
 behaviour, speaker separation, end-to-end noise and click removal, real-time
-factor and the engine's speaker gate.
+factor, the engine's speaker gate, the lazy access gate, the local endpoint with
+its key, and a full install → login item → uninstall round trip.
 
 ## Using the cleaned audio in Zoom / Discord / OBS
 
-`run` plays the cleaned signal to the default output. To make it a microphone:
+`run` plays the cleaned signal to the default output, and the tray serves it on
+`http://127.0.0.1:8766/`.  Neither one is a microphone device by itself.  To make
+one:
 
-- **Windows:** install VB-Audio Cable, set it as the output device in the app and
-  as the microphone in Zoom.
+- **Windows:** install VB-Audio Cable, point `run --output-device` at it (or run
+  the tray bridge, `tap --device "CABLE Input"`) and pick it as the microphone in
+  Zoom.
 - **macOS:** install BlackHole 2ch and select it as the output.
 - **Linux:** create a null sink with `pactl load-module module-null-sink
   sink_name=yeti_clean`, then use `yeti_clean.monitor` as the source.
@@ -247,8 +364,15 @@ factor and the engine's speaker gate.
 
 ```
 quiet_yeti/     engine, model, features, voiceprint, demo, dashboard, CLI
+tray.py         tray icon and menu
+ tap.py          access gate, audio ring, local endpoint
+ sink.py         bridge from the stream into a device (virtual cable)
+ install.py      copy, login item, Start menu link, uninstall
+ entry.py        what QuietYeti.exe runs
 models/         quiet_yeti.npz (weights), voice_background.npz
-tools/          prepare_data, train, evaluate, fit_background, noisegen, metrics
+tools/          prepare_data, train, evaluate, fit_background, noisegen, metrics,
+                build_exe, make_icons
 tests/          run_checks.py
-assets/         two demo voices (LibriSpeech, CC BY 4.0)
+assets/         two demo voices (LibriSpeech, CC BY 4.0), tray icons, exe icon
+build_files/    PyInstaller spec, entry script and version information
 ```

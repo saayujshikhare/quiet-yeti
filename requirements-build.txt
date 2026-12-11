@@ -1,0 +1,3 @@
+-r requirements.txt
+# Build only: makes dist/QuietYeti.exe with tools/build_exe.py.
+pyinstaller>=6.0

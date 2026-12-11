@@ -69,6 +69,40 @@ def find_input(name_hint: str | None = "yeti") -> int | None:
     return best[1] if best is not None else None
 
 
+def find_output(name_hint: str | None) -> int | None:
+    """Find an output device by name words.  None on no match.
+
+    Ties prefer the higher-quality backend and the default device, the same rule
+    as find_input.  A misspelled name never plays into a different speaker.
+    """
+    sd = _sd()
+    words = (name_hint or "").lower().split()
+    devices = sd.query_devices()
+    try:
+        default_out = int(sd.default.device[1])
+    except (TypeError, ValueError):
+        default_out = -1
+    if not words:
+        if 0 <= default_out < len(devices) and devices[default_out]["max_output_channels"]:
+            return default_out
+        return None
+    best = None
+    for idx, dev in enumerate(devices):
+        if dev["max_output_channels"] < 1:
+            continue
+        if not all(w in dev["name"].lower() for w in words):
+            continue
+        api = sd.query_hostapis(dev["hostapi"])["name"].lower()
+        quality = 2 if any(a in api for a in ("wasapi", "core audio", "alsa")) else 0
+        if "directsound" in api:
+            quality = 1
+        score = 2 + quality + (1 if idx == default_out else 0)
+        key = (score, -idx)
+        if best is None or key > best[0]:
+            best = (key, idx)
+    return best[1] if best is not None else None
+
+
 def resolve_output(input_index: int | None,
                    output_device: int | None = None) -> int | None:
     """Pick an output device on the same host API as the input.

@@ -214,6 +214,113 @@ def cmd_info(args):
     print(f"presets: {', '.join(PRESETS)}")
 
 
+def cmd_install(args):
+    from . import install as installer
+    report = installer.install(Path(args.home) if args.home else None,
+                               autostart=not args.no_autostart,
+                               shortcut=not args.no_shortcut,
+                               start=not args.no_start)
+    print(f"installed in {report['home']}")
+    print(f"starts at login: {'yes' if report['autostart'] else 'no'}")
+    print(f"running now:     {'yes' if report['started'] else 'no'}")
+    print("remove it with: python -m quiet_yeti uninstall")
+
+
+def cmd_uninstall(args):
+    from . import install as installer
+    report = installer.uninstall(Path(args.home) if args.home else None,
+                                 keep_files=args.keep_files)
+    print(f"removed startup for {report['home']}")
+    if report["deleted"]:
+        print("deleted the folder")
+    elif report["scheduled"]:
+        print("the folder goes away a few seconds after this process exits")
+    elif args.keep_files:
+        print("kept the files and your settings")
+    else:
+        print("warning: the folder is still there. Close the tray, then run "
+              "this again.", file=sys.stderr)
+
+
+def cmd_autostart(args):
+    from . import install as installer
+    from .paths import home_dir
+    if args.action == "status":
+        if installer.autostart_enabled():
+            print(f"on: {installer.autostart_value()}")
+        else:
+            print("off")
+    elif args.action == "on":
+        print(f"on: {installer.enable_autostart(home_dir())}")
+    else:
+        print("removed" if installer.disable_autostart() else "was not set")
+
+
+def cmd_tray(args):
+    from .tray import main as tray_main
+    argv = []
+    if args.home:
+        argv += ["--home", args.home]
+    if args.headless:
+        argv.append("--headless")
+    if args.demo:
+        argv.append("--demo")
+    if args.port:
+        argv += ["--port", str(args.port)]
+    if args.quit_after:
+        argv += ["--quit-after", str(args.quit_after)]
+    raise SystemExit(tray_main(argv))
+
+
+def cmd_tap(args):
+    """Ask the running tray for cleaned audio, the way another app would."""
+    import io
+    import urllib.request
+    import wave
+    from .settings import Settings
+
+    settings = Settings.load()
+    base = (args.url or f"http://127.0.0.1:{args.port or settings.port}").rstrip("/")
+    token = args.token or settings.token
+
+    def get(path: str, timeout: float) -> bytes:
+        request = urllib.request.Request(base + path)
+        if token:
+            request.add_header("X-Quiet-Yeti-Key", token)
+        return urllib.request.urlopen(request, timeout=timeout).read()
+
+    # A fresh one-file exe needs a few seconds to unpack and listen.
+    deadline = time.time() + args.wait
+    while True:
+        try:
+            before = json.loads(get("/health", 5))
+            break
+        except OSError as exc:
+            if time.time() >= deadline:
+                raise SystemExit(f"no tray at {base} after {args.wait:.0f} s: {exc}") from exc
+            time.sleep(0.5)
+    print(f"tray state: {before.get('state')}  listeners: {before.get('listeners', 0)}")
+    if args.device:
+        from .sink import play
+        print(f"cleaned audio -> {args.device}  (Ctrl+C to stop)")
+        try:
+            report = play(base, token, args.device, minutes=args.minutes)
+        except KeyboardInterrupt:
+            print("\nstopped")
+            return
+        print(f"played {report['seconds']:.1f} s into {report['device']}; "
+              "the tray unloads after its idle timeout")
+        return
+    data = get(f"/wav?seconds={args.seconds}", args.seconds + 30)
+    out = Path(args.out).expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(data)
+    with wave.open(io.BytesIO(data), "rb") as fh:
+        frames, fs = fh.getnframes(), fh.getframerate()
+    print(f"wrote {out}  {frames / fs:.2f} s at {fs} Hz ({len(data) / 1024:.0f} kB)")
+    print("the tray keeps the chain on for its idle timeout, then unloads it")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="quiet_yeti",
                                 description="Real-time cleanup for a Blue Yeti.")
@@ -271,6 +378,44 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("info", help="show model and latency info")
     sp.add_argument("--preset", default="podcast", choices=list(PRESETS))
     sp.set_defaults(func=cmd_info)
+
+    sp = sub.add_parser("tray", help="run in the system tray; start only on request")
+    sp.add_argument("--home", default=None, help="data folder")
+    sp.add_argument("--headless", action="store_true", help="no icon, for tests")
+    sp.add_argument("--demo", action="store_true", help="synthetic audio")
+    sp.add_argument("--port", type=int, default=None)
+    sp.add_argument("--quit-after", type=float, default=None)
+    sp.set_defaults(func=cmd_tray)
+
+    sp = sub.add_parser("install", help="install for this user and start at login")
+    sp.add_argument("--home", default=None, help="install folder")
+    sp.add_argument("--no-start", action="store_true", help="do not start it now")
+    sp.add_argument("--no-autostart", action="store_true", help="no login item")
+    sp.add_argument("--no-shortcut", action="store_true", help="no Start menu link")
+    sp.set_defaults(func=cmd_install)
+
+    sp = sub.add_parser("uninstall", help="remove startup, the files and the registry keys")
+    sp.add_argument("--home", default=None, help="install folder")
+    sp.add_argument("--keep-files", action="store_true", help="keep files and settings")
+    sp.set_defaults(func=cmd_uninstall)
+
+    sp = sub.add_parser("autostart", help="turn the login item on or off")
+    sp.add_argument("action", choices=["on", "off", "status"])
+    sp.set_defaults(func=cmd_autostart)
+
+    sp = sub.add_parser("tap", help="ask the running tray for cleaned audio")
+    sp.add_argument("--url", default=None, help="base URL, default http://127.0.0.1:8766")
+    sp.add_argument("--port", type=int, default=None)
+    sp.add_argument("--seconds", type=float, default=5.0)
+    sp.add_argument("--out", default="tap.wav")
+    sp.add_argument("--device", default=None,
+                    help='play into this output device, e.g. "CABLE Input"')
+    sp.add_argument("--minutes", type=float, default=0.0,
+                    help="stop the device bridge after N minutes (0: Ctrl+C)")
+    sp.add_argument("--token", default=None)
+    sp.add_argument("--wait", type=float, default=10.0,
+                    help="seconds to wait for the tray")
+    sp.set_defaults(func=cmd_tap)
     return p
 
 
